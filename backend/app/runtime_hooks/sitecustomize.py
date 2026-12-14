@@ -688,6 +688,17 @@ if _RAY_DATA_DIR_RAW:
 
     _prev_import = builtins.__import__
 
+    def _wrap_first_path_arg(mod, attr_name: str) -> None:
+        orig_fn = getattr(mod, attr_name, None)
+        if not callable(orig_fn) or getattr(orig_fn, "_ray_path_wrapped", False):
+            return
+
+        def _wrapped(first_arg, *args, **kwargs):
+            return orig_fn(_remap_uploaded_data_path(first_arg), *args, **kwargs)
+
+        _wrapped._ray_path_wrapped = True  # type: ignore[attr-defined]
+        setattr(mod, attr_name, _wrapped)
+
     def _ray_data_import(name, globals=None, locals=None, fromlist=(), level=0):
         mod = _prev_import(name, globals, locals, fromlist, level)
         if name == "pandas" or name.startswith("pandas."):
@@ -695,13 +706,29 @@ if _RAY_DATA_DIR_RAW:
             if pd_mod is not None and not getattr(pd_mod, "_ray_data_hooked", False):
                 pd_mod._ray_data_hooked = True  # type: ignore[attr-defined]
                 for fn_name in ("read_csv", "read_excel", "read_json", "read_table", "read_parquet"):
-                    orig_fn = getattr(pd_mod, fn_name, None)
-                    if callable(orig_fn):
-                        def _make_pd_wrapper(orig):
-                            def _wrapped(filepath_or_buffer, *args, **kwargs):
-                                return orig(_remap_uploaded_data_path(filepath_or_buffer), *args, **kwargs)
-                            return _wrapped
-                        setattr(pd_mod, fn_name, _make_pd_wrapper(orig_fn))
+                    _wrap_first_path_arg(pd_mod, fn_name)
+        if name == "cv2" or "cv2" in sys.modules:
+            cv2_mod = sys.modules.get("cv2")
+            if cv2_mod is not None:
+                _wrap_first_path_arg(cv2_mod, "imread")
+        if name.startswith("PIL") or "PIL.Image" in sys.modules:
+            pil_img = sys.modules.get("PIL.Image")
+            if pil_img is not None:
+                _wrap_first_path_arg(pil_img, "open")
+        if name.startswith("matplotlib") or "matplotlib.image" in sys.modules:
+            mpl_img = sys.modules.get("matplotlib.image")
+            if mpl_img is not None:
+                _wrap_first_path_arg(mpl_img, "imread")
+            mpl_plt = sys.modules.get("matplotlib.pyplot")
+            if mpl_plt is not None:
+                _wrap_first_path_arg(mpl_plt, "imread")
+        if name.startswith("imageio") or "imageio" in sys.modules:
+            iio = sys.modules.get("imageio")
+            if iio is not None:
+                _wrap_first_path_arg(iio, "imread")
+            iio_v3 = sys.modules.get("imageio.v3")
+            if iio_v3 is not None:
+                _wrap_first_path_arg(iio_v3, "imread")
         return mod
 
     builtins.__import__ = _ray_data_import

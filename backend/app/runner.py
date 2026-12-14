@@ -388,7 +388,7 @@ def _write_data_files(
     reserved = reserved_names or set()
     root = workdir.resolve()
     total_bytes = 0
-    max_total_bytes = 4 * 1024 * 1024
+    max_total_bytes = 8 * 1024 * 1024
     for entry in data_files[:25]:
         if not isinstance(entry, dict):
             continue

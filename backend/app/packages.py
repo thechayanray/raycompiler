@@ -1278,7 +1278,7 @@ def detect_missing_library(
 
 
 DATA_FILE_EXT_RE = re.compile(
-    r"\.(?:csv|tsv|json|jsonl|ndjson|txt|xlsx|xls|parquet|feather|xml|yaml|yml|ini|cfg|conf|dat|db|sqlite|sqlite3|png|jpg|jpeg|gif|webp|bmp|pdf|docx|pptx|pkl|pickle|npy|npz|mat|lex|log)$",
+    r"\.(?:csv|tsv|json|jsonl|ndjson|txt|xlsx|xls|parquet|feather|xml|yaml|yml|ini|cfg|conf|dat|db|sqlite|sqlite3|png|jpg|jpeg|gif|webp|bmp|svg|tif|tiff|ico|avif|pdf|docx|pptx|pkl|pickle|npy|npz|mat|lex|log)$",
     re.IGNORECASE,
 )
 

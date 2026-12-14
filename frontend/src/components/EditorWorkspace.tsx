@@ -23,6 +23,7 @@ import {
   FileText,
   FolderOpen,
   Home,
+  Image as ImageIcon,
   Layers,
   Loader2,
   Maximize2,
@@ -77,6 +78,8 @@ import {
 } from "../utils/inputPrompts";
 import {
   extractMissingDataFiles,
+  getDataFileImagePreviewSrc,
+  isImageFileName,
   mergeDataFiles,
   readBrowserDataFile,
   resolveTargetDataFileName,
@@ -1298,7 +1301,7 @@ export function EditorWorkspace({
               className={`btn-segment ${showDataFiles || dataFiles.length > 0 ? "is-highlighted" : ""}`}
               onClick={() => setShowDataFiles((prev) => !prev)}
               aria-expanded={showDataFiles}
-              title="Attach or create CSV, JSON, TXT, or lexicon data files"
+              title="Attach or create CSV, JSON, TXT, lexicon, or image files"
             >
               <FileText size={14} />
               <span>Data Files</span>
@@ -1655,7 +1658,7 @@ export function EditorWorkspace({
             <div className="data-files-drawer">
               <div className="data-files-drawer-head">
                 <span className="data-files-hint">
-                  Workspace Data Files (read by filename, e.g. <code>data.csv</code>)
+                  Workspace Data &amp; Images (read by filename, e.g. <code>data.csv</code> or <code>photo.png</code>)
                 </span>
                 <input
                   ref={dataFileInputRef}
@@ -1670,7 +1673,7 @@ export function EditorWorkspace({
                           setDataFiles((prev) =>
                             mergeDataFiles(prev, [{ name: loaded.name, content: loaded.content }])
                           );
-                          if (loaded.isText) setEditingDataFile(loaded.name);
+                          if (loaded.isText || loaded.isImage) setEditingDataFile(loaded.name);
                         })
                         .catch((err) => {
                           setErrorBanner(
@@ -1689,7 +1692,7 @@ export function EditorWorkspace({
                       onClick={() => dataFileInputRef.current?.click()}
                     >
                       <Upload size={12} />
-                      Upload File
+                      Upload File / Image
                     </button>
                     <form
                       className="data-files-new-form"
@@ -1724,38 +1727,67 @@ export function EditorWorkspace({
 
               {dataFiles.length > 0 && (
                 <div className="data-files-chips">
-                  {dataFiles.map((df) => (
-                    <span
-                      key={df.name}
-                      className={`data-file-chip ${editingDataFile === df.name ? "active" : ""}`}
-                      onClick={() =>
-                        setEditingDataFile((cur) => (cur === df.name ? null : df.name))
-                      }
-                    >
-                      <FileText size={11} />
-                      <span>{df.name}</span>
-                      {!isReadOnly && (
-                        <button
-                          type="button"
-                          aria-label={`Remove ${df.name}`}
-                          className="data-file-remove-btn"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            setDataFiles((prev) => prev.filter((item) => item.name !== df.name));
-                            if (editingDataFile === df.name) setEditingDataFile(null);
-                          }}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </span>
-                  ))}
+                  {dataFiles.map((df) => {
+                    const imgPreview = getDataFileImagePreviewSrc(df);
+                    const isImg = Boolean(imgPreview) || isImageFileName(df.name);
+                    return (
+                      <span
+                        key={df.name}
+                        className={`data-file-chip ${editingDataFile === df.name ? "active" : ""}`}
+                        onClick={() =>
+                          setEditingDataFile((cur) => (cur === df.name ? null : df.name))
+                        }
+                      >
+                        {isImg ? (
+                          <ImageIcon size={11} color="var(--accent-cyan)" />
+                        ) : (
+                          <FileText size={11} />
+                        )}
+                        <span>{df.name}</span>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${df.name}`}
+                            className="data-file-remove-btn"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setDataFiles((prev) => prev.filter((item) => item.name !== df.name));
+                              if (editingDataFile === df.name) setEditingDataFile(null);
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
                 </div>
               )}
 
               {editingDataFile && (() => {
                 const targetFile = dataFiles.find((f) => f.name === editingDataFile);
                 if (!targetFile) return null;
+                const imagePreview = getDataFileImagePreviewSrc(targetFile);
+                if (imagePreview) {
+                  const approxKb = Math.max(1, Math.round((targetFile.content.length * 0.75) / 1024));
+                  return (
+                    <div className="data-file-image-preview">
+                      <img
+                        src={imagePreview}
+                        alt={targetFile.name}
+                        className="data-file-image-thumb"
+                      />
+                      <div className="data-files-hint">
+                        <div>
+                          Image <code>{targetFile.name}</code> attached (~{approxKb} KB)
+                        </div>
+                        <div style={{ fontSize: "0.72rem", opacity: 0.78, fontWeight: 500 }}>
+                          Ready for PIL (<code>Image.open</code>), OpenCV (<code>cv2.imread</code>), matplotlib, HTML, or Node/Java/C++.
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
                 if (targetFile.content.startsWith("data:")) {
                   return (
                     <div className="data-files-hint">
@@ -2487,13 +2519,17 @@ export function EditorWorkspace({
                     !dismissedMissingDataFile && (
                       <div className="missing-lib-prompt" style={{ marginBottom: 10 }}>
                         <div className="missing-lib-head">
-                          <FileText size={17} color="var(--accent-cyan)" />
+                          {isImageFileName(result.missing_data_file) ? (
+                            <ImageIcon size={17} color="var(--accent-cyan)" />
+                          ) : (
+                            <FileText size={17} color="var(--accent-cyan)" />
+                          )}
                           <div>
                             <strong>
-                              Dataset &ldquo;{resolveTargetDataFileName(result.missing_data_file)}&rdquo; not found
+                              {isImageFileName(result.missing_data_file) ? "Image" : "Dataset"} &ldquo;{resolveTargetDataFileName(result.missing_data_file)}&rdquo; not found
                             </strong>
                             <div className="missing-lib-sub">
-                              Upload the dataset file (CSV, JSON, TXT, Excel, etc.) from your device and re-run automatically.
+                              Upload the dataset or image file (CSV, JSON, TXT, Excel, PNG/JPG/WEBP, etc.) from your device and re-run automatically.
                             </div>
                           </div>
                         </div>
@@ -2799,12 +2835,12 @@ export function EditorWorkspace({
               <div className="interactive-input-title">
                 <Upload size={16} color="var(--accent-cyan)" />
                 <div>
-                  <strong>Upload Dataset from Your Device</strong>
+                  <strong>Upload Dataset or Image from Your Device</strong>
                   <div className="interactive-input-sub">
                     Your code references{" "}
                     {pendingDataFilePrompts.length === 1
-                      ? "a local file"
-                      : `${pendingDataFilePrompts.length} local files`}{" "}
+                      ? "a local file or image"
+                      : `${pendingDataFilePrompts.length} local files or images`}{" "}
                     not yet attached to this project
                   </div>
                 </div>
@@ -2824,6 +2860,8 @@ export function EditorWorkspace({
             <div className="interactive-input-fields">
               {pendingDataFilePrompts.map((ref) => {
                 const staged = queuedDataFiles[ref.targetName];
+                const stagedImgSrc = staged ? getDataFileImagePreviewSrc(staged) : null;
+                const expectsImage = isImageFileName(ref.targetName);
                 return (
                   <div key={ref.targetName} className="interactive-input-field">
                     <span
@@ -2835,7 +2873,11 @@ export function EditorWorkspace({
                       }}
                     >
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <FileText size={13} color="var(--accent-cyan)" />
+                        {expectsImage ? (
+                          <ImageIcon size={13} color="var(--accent-cyan)" />
+                        ) : (
+                          <FileText size={13} color="var(--accent-cyan)" />
+                        )}
                         <span>
                           Expected: <code>{ref.targetName}</code>
                           {ref.rawRef !== ref.targetName && (
@@ -2861,6 +2903,18 @@ export function EditorWorkspace({
                         </span>
                       )}
                     </span>
+                    {stagedImgSrc && (
+                      <div className="data-file-image-preview" style={{ marginBottom: 4 }}>
+                        <img
+                          src={stagedImgSrc}
+                          alt={ref.targetName}
+                          className="data-file-image-thumb"
+                        />
+                        <span className="interactive-input-sub">
+                          Image loaded &bull; ~{Math.max(1, Math.round((staged.content.length * 0.75) / 1024))} KB
+                        </span>
+                      </div>
+                    )}
                     <label
                       className="btn"
                       style={{
@@ -2875,7 +2929,9 @@ export function EditorWorkspace({
                       <span>
                         {staged
                           ? `Replace "${ref.targetName}" (${Math.max(1, Math.round(staged.content.length / 1024))} KB loaded)`
-                          : `Choose "${ref.targetName}" from device...`}
+                          : expectsImage
+                            ? `Choose image "${ref.targetName}" from device...`
+                            : `Choose "${ref.targetName}" from device...`}
                       </span>
                       <input
                         type="file"
@@ -2910,8 +2966,8 @@ export function EditorWorkspace({
             </div>
 
             <div className="interactive-input-sub">
-              Uploaded files are saved in your project Data Files (max 1 MB each) and local paths like{" "}
-              <code>C:\Users\...\file.csv</code> automatically map to the uploaded dataset.
+              Uploaded datasets &amp; images are saved in your project Data Files (max 3 MB each) and local paths like{" "}
+              <code>C:\Users\...\image.png</code> automatically map to the uploaded file.
             </div>
 
             <div className="interactive-input-footer">

@@ -104,10 +104,10 @@ app.add_middleware(
 
 
 class DataFileItem(BaseModel):
-    """Auxiliary data file available in the execution working directory."""
+    """Auxiliary data file or image available in the execution working directory."""
 
     name: str = Field(..., min_length=1, max_length=160)
-    content: str = Field(default="", max_length=1_500_000)
+    content: str = Field(default="", max_length=4_500_000)
 
 
 class ExecuteRequest(BaseModel):

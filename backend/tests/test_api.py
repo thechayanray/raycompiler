@@ -2246,6 +2246,29 @@ class RayCompilerTests(unittest.TestCase):
         self.assertIn("WIN_OK=name,score|ray,99", win_mac_json["stdout"])
         self.assertIn("MAC_OK=name,score|ray,99", win_mac_json["stdout"])
 
+        # Uploaded image files (data:image/png;base64,...) decode to raw PNG bytes & remap local paths
+        tiny_png_b64 = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        img_exec = self.client.post(
+            "/api/execute",
+            json={
+                "language": "python",
+                "code": (
+                    "with open(r'C:\\Users\\chayan\\Pictures\\sample.png', 'rb') as fp:\n"
+                    "    hdr = fp.read(8)\n"
+                    "assert hdr[:4] == b'\\x89PNG', hdr\n"
+                    "print('IMG_BYTES_OK', len(hdr))\n"
+                ),
+                "data_files": [{"name": "sample.png", "content": tiny_png_b64}],
+            },
+        )
+        self.assertEqual(img_exec.status_code, 200, img_exec.text)
+        img_json = img_exec.json()
+        self.assertEqual(img_json["status"], "success", img_json)
+        self.assertIn("IMG_BYTES_OK 8", img_json["stdout"])
+
     def test_database_snapshot_sync_and_restore_across_container_reset(self) -> None:
         from app import db_sync
 

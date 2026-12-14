@@ -7,7 +7,23 @@ export interface DetectedDataFileRef {
 }
 
 const DATASET_EXT_RE =
-  /\.(csv|tsv|json|jsonl|ndjson|txt|xlsx|xls|parquet|feather|xml|yaml|yml|ini|cfg|conf|dat|db|sqlite|sqlite3|png|jpg|jpeg|gif|webp|bmp|pdf|docx|pptx|pkl|pickle|npy|npz|mat|lex|log)$/i;
+  /\.(csv|tsv|json|jsonl|ndjson|txt|xlsx|xls|parquet|feather|xml|yaml|yml|ini|cfg|conf|dat|db|sqlite|sqlite3|png|jpg|jpeg|gif|webp|bmp|svg|tif|tiff|ico|avif|pdf|docx|pptx|pkl|pickle|npy|npz|mat|lex|log)$/i;
+
+const IMAGE_EXT_RE = /\.(png|jpg|jpeg|gif|webp|bmp|svg|tif|tiff|ico|avif)$/i;
+
+export function isImageFileName(name: string): boolean {
+  return IMAGE_EXT_RE.test(name.trim());
+}
+
+export function getDataFileImagePreviewSrc(file: DataFile): string | null {
+  if (file.content.startsWith("data:image/")) {
+    return file.content;
+  }
+  if (/\.svg$/i.test(file.name.trim()) && file.content.trim()) {
+    return `data:image/svg+xml;utf8,${encodeURIComponent(file.content)}`;
+  }
+  return null;
+}
 
 export function dataFileBasename(rawPath: string): string {
   const parts = rawPath.replace(/\\/g, "/").replace(/\/+$/, "").split("/");
@@ -75,12 +91,14 @@ export function extractMissingDataFiles(
     );
     collectMatches(/\bPath\s*\(\s*[rRuU]?(['"])([^'"]+)\1\s*\)\.(?:read_text|read_bytes|open)\s*\(/g);
     collectMatches(
-      /\b(?:Image\.open|cv2\.imread|sqlite3\.connect|loadmat|yaml\.safe_load)\s*\(\s*[rRuU]?(['"])([^'"]+)\1/g
+      /\b(?:Image\.open|cv2\.imread|mpimg\.imread|plt\.imread|matplotlib\.image\.imread|imageio\.(?:v3\.)?imread|iio\.imread|skimage\.io\.imread|io\.imread|read_image|load_img|sqlite3\.connect|loadmat|yaml\.safe_load)\s*\(\s*[rRuU]?(['"])([^'"]+)\1/g
     );
   } else if (language === "javascript" || language === "typescript") {
     collectMatches(
-      /\b(?:fs|fsPromises|promises)?\.?(?:readFileSync|readFile|createReadStream)\s*\(\s*(['"`])([^'"`]+)\1/g
+      /\b(?:fs|fsPromises|promises)?\.?(?:readFileSync|readFile|createReadStream|loadImage)\s*\(\s*(['"`])([^'"`]+)\1/g
     );
+  } else if (language === "html") {
+    collectMatches(/<(?:img|source|image|link)\b[^>]+(?:src|href)\s*=\s*(['"])([^'"]+)\1/gi);
   } else if (language === "java") {
     collectMatches(
       /\b(?:new\s+(?:File|FileReader|FileInputStream)|Path\.of|Paths\.get)\s*\(\s*(['"])([^'"]+)\1/g
@@ -124,7 +142,7 @@ export function extractMissingDataFiles(
   return missing;
 }
 
-export const MAX_DATA_FILE_BYTES = 1_000_000;
+export const MAX_DATA_FILE_BYTES = 3_000_000;
 
 export function mergeDataFiles(existing: DataFile[], incoming: DataFile[]): DataFile[] {
   const incomingLower = new Set(incoming.map((f) => f.name.toLowerCase()));
@@ -135,22 +153,27 @@ export function mergeDataFiles(existing: DataFile[], incoming: DataFile[]): Data
 export function readBrowserDataFile(
   file: File,
   targetName?: string
-): Promise<DataFile & { isText: boolean }> {
+): Promise<DataFile & { isText: boolean; isImage: boolean }> {
   return new Promise((resolve, reject) => {
     if (file.size > MAX_DATA_FILE_BYTES) {
-      reject(new Error(`Data file '${file.name}' exceeds 1 MB limit.`));
+      reject(new Error(`File '${file.name}' exceeds 3 MB limit.`));
       return;
     }
     const resolvedName = (targetName || file.name).trim() || file.name;
+    const isImage =
+      file.type.startsWith("image/") || isImageFileName(resolvedName) || isImageFileName(file.name);
+    const isSvg = /\.svg$/i.test(resolvedName) || file.type === "image/svg+xml";
     const isText =
-      file.type.startsWith("text/") ||
-      /\.(txt|csv|tsv|json|jsonl|ndjson|yaml|yml|xml|md|lex|dat|ini|cfg|conf|sql|log)$/i.test(
-        resolvedName
-      );
+      isSvg ||
+      (!isImage &&
+        (file.type.startsWith("text/") ||
+          /\.(txt|csv|tsv|json|jsonl|ndjson|yaml|yml|xml|md|lex|dat|ini|cfg|conf|sql|log)$/i.test(
+            resolvedName
+          )));
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === "string" ? reader.result : "";
-      resolve({ name: resolvedName, content, isText });
+      resolve({ name: resolvedName, content, isText, isImage });
     };
     reader.onerror = () => {
       reject(new Error(`Could not read '${file.name}' from device.`));

@@ -843,6 +843,26 @@ textarea {
   resize: vertical;
 }
 
+.data-file-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+}
+
+.data-file-image-thumb {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.55);
+  flex-shrink: 0;
+}
+
 .editor-pane-header {
   gap: 10px;
 }
