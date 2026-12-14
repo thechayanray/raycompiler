@@ -32,6 +32,7 @@ import {
   RotateCcw,
   Save,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Square,
   TerminalSquare,
@@ -196,9 +197,11 @@ export function EditorWorkspace({
   const [heavyComputeMode, setHeavyComputeMode] = useState(false);
   const [dataFiles, setDataFiles] = useState<DataFile[]>(() => activeProject?.data_files ?? []);
   const [showDataFiles, setShowDataFiles] = useState(false);
+  const [showComputeMenu, setShowComputeMenu] = useState(false);
   const [newDataFileName, setNewDataFileName] = useState("");
   const [editingDataFile, setEditingDataFile] = useState<string | null>(null);
   const dataFileInputRef = useRef<HTMLInputElement | null>(null);
+  const computeMenuRef = useRef<HTMLDivElement | null>(null);
   const [liveStdout, setLiveStdout] = useState("");
   const [liveStderr, setLiveStderr] = useState("");
   const [terminalInput, setTerminalInput] = useState("");
@@ -343,6 +346,24 @@ export function EditorWorkspace({
       setResult(null);
     }
   }, [activeProject, cloudDraft, defaultSpec, initialProjectTitle]);
+
+  useEffect(() => {
+    if (!showComputeMenu) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (computeMenuRef.current && !computeMenuRef.current.contains(ev.target as Node)) {
+        setShowComputeMenu(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setShowComputeMenu(false);
+    };
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [showComputeMenu]);
 
   useEffect(() => {
     return () => {
@@ -1160,92 +1181,123 @@ export function EditorWorkspace({
         </div>
 
         <div className="toolbar-section toolbar-right-section">
-          <button
-            type="button"
-            className="btn btn-libs"
-            onClick={() => setIsLibrariesOpen(true)}
-            title="Browse & download libraries"
-          >
-            <Package size={15} />
-            <span>Libraries</span>
-            {packagesState && (
-              <span className="libs-count-pill">
-                {packagesState.packages.filter((p) => p.installed).length}
-              </span>
+          <div className="toolbar-segmented toolbar-tools-group" role="group" aria-label="Libraries, data files, and runtime options">
+            <button
+              type="button"
+              className="btn-segment"
+              onClick={() => setIsLibrariesOpen(true)}
+              title="Browse & download libraries and NLP corpora"
+            >
+              <Package size={14} />
+              <span>Libraries</span>
+              {packagesState && (
+                <span className="libs-count-pill">
+                  {packagesState.packages.filter((p) => p.installed).length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`btn-segment ${showDataFiles || dataFiles.length > 0 ? "is-highlighted" : ""}`}
+              onClick={() => setShowDataFiles((prev) => !prev)}
+              aria-expanded={showDataFiles}
+              title="Attach or create CSV, JSON, TXT, or lexicon data files"
+            >
+              <FileText size={14} />
+              <span>Data Files</span>
+              <span className="libs-count-pill">{dataFiles.length}</span>
+            </button>
+
+            <div className="compute-menu-anchor" ref={computeMenuRef}>
+              <button
+                type="button"
+                className={`btn-segment ${heavyComputeMode || showComputeMenu ? "is-amber" : ""}`}
+                onClick={() => setShowComputeMenu((prev) => !prev)}
+                aria-expanded={showComputeMenu}
+                aria-haspopup="menu"
+                title="Configure Auto-Libs and execution timeout budget"
+              >
+                <SlidersHorizontal size={14} />
+                <span>{heavyComputeMode ? "180s" : "Options"}</span>
+                <ChevronDown size={13} />
+              </button>
+
+              {showComputeMenu && (
+                <div className="compute-options-popover" role="menu" aria-label="Execution options">
+                  <div className="compute-popover-title">Execution Options</div>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={autoInstallLibs}
+                    className="compute-option-row"
+                    onClick={() => setAutoInstallLibs((prev) => !prev)}
+                  >
+                    <div className="compute-option-text">
+                      <strong>Auto-Load Missing Libs</strong>
+                      <span>Install missing packages &amp; data corpora on Run</span>
+                    </div>
+                    <span className={`compute-pill ${autoInstallLibs ? "on-emerald" : "off"}`}>
+                      {autoInstallLibs ? "ON" : "OFF"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={heavyComputeMode}
+                    className="compute-option-row"
+                    onClick={() => setHeavyComputeMode((prev) => !prev)}
+                  >
+                    <div className="compute-option-text">
+                      <strong>Heavy Compute Mode</strong>
+                      <span>Extend run &amp; compile timeout to 180s</span>
+                    </div>
+                    <span className={`compute-pill ${heavyComputeMode ? "on-amber" : "off"}`}>
+                      {heavyComputeMode ? "180s" : "120s"}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="toolbar-actions-group">
+            {!isReadOnly && (
+              <button
+                type="button"
+                className="btn btn-save"
+                onClick={() => void handleSave()}
+                disabled={isSaving}
+              >
+                {saveBanner ? <Check size={15} /> : <Save size={15} />}
+                {isSaving ? "Saving..." : saveBanner ?? (projectId ? "Update" : "Save Project")}
+              </button>
             )}
-          </button>
 
-          <button
-            type="button"
-            className="btn"
-            style={
-              autoInstallLibs
-                ? {
-                    borderColor: "rgba(16, 185, 129, 0.45)",
-                    color: "#34d399",
-                    background: "rgba(16, 185, 129, 0.1)",
-                  }
-                : undefined
-            }
-            onClick={() => setAutoInstallLibs((prev) => !prev)}
-            title="Automatically install missing libraries & retry when running complex code"
-          >
-            <Download size={14} />
-            <span>Auto-Libs: {autoInstallLibs ? "ON" : "OFF"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn"
-            style={
-              heavyComputeMode
-                ? {
-                    borderColor: "rgba(245, 158, 11, 0.55)",
-                    color: "#fbbf24",
-                    background: "rgba(245, 158, 11, 0.12)",
-                  }
-                : undefined
-            }
-            onClick={() => setHeavyComputeMode((prev) => !prev)}
-            title="Enable 180s extended timeout for heavy C++/Java/Go/PyTorch workloads"
-          >
-            <Zap size={14} />
-            <span>{heavyComputeMode ? "Heavy 180s" : "Standard"}</span>
-          </button>
-
-          {!isReadOnly && (
-            <button
-              type="button"
-              className="btn btn-save"
-              onClick={() => void handleSave()}
-              disabled={isSaving}
-            >
-              {saveBanner ? <Check size={15} /> : <Save size={15} />}
-              {isSaving ? "Saving..." : saveBanner ?? (projectId ? "Update" : "Save Project")}
-            </button>
-          )}
-
-          {isRunning ? (
-            <button
-              type="button"
-              className="btn btn-stop-run"
-              onClick={handleStopRun}
-              title="Stop running process"
-            >
-              <Square size={14} />
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleRun()}
-              title="Run code (Ctrl/Cmd + Enter)"
-            >
-              <Play size={15} />
-              Run Code
-            </button>
-          )}
+            {isRunning ? (
+              <button
+                type="button"
+                className="btn btn-stop-run"
+                onClick={handleStopRun}
+                title="Stop running process"
+              >
+                <Square size={14} />
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleRun()}
+                title="Run code (Ctrl/Cmd + Enter)"
+              >
+                <Play size={15} />
+                Run Code
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1459,20 +1511,6 @@ export function EditorWorkspace({
             </span>
 
             <div className="editor-pane-actions">
-              <button
-                type="button"
-                className="console-action-btn"
-                style={
-                  showDataFiles || dataFiles.length > 0
-                    ? { color: "#38bdf8", borderColor: "rgba(56, 189, 248, 0.45)" }
-                    : undefined
-                }
-                onClick={() => setShowDataFiles((prev) => !prev)}
-                title="Attach or create data files (CSV, JSON, TXT, lexicons) readable by your code"
-              >
-                <FileText size={13} />
-                Data Files ({dataFiles.length})
-              </button>
               {!isReadOnly && (
                 <>
                   <button
@@ -1515,19 +1553,10 @@ export function EditorWorkspace({
           </div>
 
           {showDataFiles && (
-            <div
-              style={{
-                padding: "10px 14px",
-                borderBottom: "1px solid var(--border-color)",
-                background: "rgba(15, 23, 42, 0.55)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)", fontWeight: 600 }}>
-                  Workspace Data Files (open via filename, e.g. <code>data.csv</code>):
+            <div className="data-files-drawer">
+              <div className="data-files-drawer-head">
+                <span className="data-files-hint">
+                  Workspace Data Files (read by filename, e.g. <code>data.csv</code>)
                 </span>
                 <input
                   ref={dataFileInputRef}
@@ -1560,7 +1589,7 @@ export function EditorWorkspace({
                   }}
                 />
                 {!isReadOnly && (
-                  <>
+                  <div className="data-files-controls">
                     <button
                       type="button"
                       className="console-action-btn"
@@ -1570,7 +1599,7 @@ export function EditorWorkspace({
                       Upload File
                     </button>
                     <form
-                      style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                      className="data-files-new-form"
                       onSubmit={(e) => {
                         e.preventDefault();
                         const clean = newDataFileName.trim().replace(/^\/+/, "");
@@ -1586,8 +1615,7 @@ export function EditorWorkspace({
                     >
                       <input
                         type="text"
-                        className="lib-custom-input"
-                        style={{ padding: "4px 8px", fontSize: "0.78rem", width: 150 }}
+                        className="lib-custom-input data-files-name-input"
                         value={newDataFileName}
                         onChange={(e) => setNewDataFileName(e.target.value)}
                         placeholder="data.csv / input.txt"
@@ -1597,26 +1625,16 @@ export function EditorWorkspace({
                         New
                       </button>
                     </form>
-                  </>
+                  </div>
                 )}
               </div>
 
               {dataFiles.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <div className="data-files-chips">
                   {dataFiles.map((df) => (
                     <span
                       key={df.name}
-                      className="mini-tag"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 6,
-                        cursor: "pointer",
-                        borderColor:
-                          editingDataFile === df.name
-                            ? "rgba(56, 189, 248, 0.7)"
-                            : "rgba(148, 163, 184, 0.35)",
-                      }}
+                      className={`data-file-chip ${editingDataFile === df.name ? "active" : ""}`}
                       onClick={() =>
                         setEditingDataFile((cur) => (cur === df.name ? null : df.name))
                       }
@@ -1627,14 +1645,7 @@ export function EditorWorkspace({
                         <button
                           type="button"
                           aria-label={`Remove ${df.name}`}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "var(--text-muted)",
-                            cursor: "pointer",
-                            padding: 0,
-                            display: "inline-flex",
-                          }}
+                          className="data-file-remove-btn"
                           onClick={(ev) => {
                             ev.stopPropagation();
                             setDataFiles((prev) => prev.filter((item) => item.name !== df.name));
@@ -1654,13 +1665,14 @@ export function EditorWorkspace({
                 if (!targetFile) return null;
                 if (targetFile.content.startsWith("data:")) {
                   return (
-                    <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                    <div className="data-files-hint">
                       Binary file <code>{targetFile.name}</code> attached ({Math.round(targetFile.content.length * 0.75)} bytes).
                     </div>
                   );
                 }
                 return (
                   <textarea
+                    className="data-files-editor"
                     value={targetFile.content}
                     readOnly={isReadOnly}
                     onChange={(e) => {
@@ -1673,17 +1685,6 @@ export function EditorWorkspace({
                     }}
                     placeholder={`Contents of ${targetFile.name}...`}
                     rows={4}
-                    style={{
-                      width: "100%",
-                      fontFamily: '"JetBrains Mono", monospace',
-                      fontSize: "0.8rem",
-                      padding: 8,
-                      borderRadius: 8,
-                      border: "1px solid var(--border-color)",
-                      background: "rgba(2, 6, 23, 0.7)",
-                      color: "var(--text-primary)",
-                      resize: "vertical",
-                    }}
                   />
                 );
               })()}
