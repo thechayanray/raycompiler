@@ -280,6 +280,19 @@ export function EditorWorkspace({
   }, [languageId]);
 
   useEffect(() => {
+    if (!isLibrariesOpen || packagesState?.language === languageId) return;
+    let cancelled = false;
+    void fetchPackages(languageId)
+      .then((res) => {
+        if (!cancelled) setPackagesState(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isLibrariesOpen, packagesState?.language, languageId]);
+
+  useEffect(() => {
     const sourceKey = activeProject
       ? `project:${activeProject.id}`
       : cloudDraft
@@ -463,8 +476,11 @@ export function EditorWorkspace({
           language: languageId,
           code,
           stdin: "",
+          data_files: dataFiles,
           last_output: combinedOutput,
           last_status: result?.status ?? "idle",
+          visibility,
+          public_access: publicAccess,
         })
           .then((saved) => {
             justSavedIdRef.current = saved.id;
@@ -485,6 +501,9 @@ export function EditorWorkspace({
     title,
     languageId,
     code,
+    dataFiles,
+    visibility,
+    publicAccess,
     result,
     theme,
     currentSpec,
@@ -1105,7 +1124,10 @@ export function EditorWorkspace({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && pendingInputPrompts) {
+      if (event.key === "Escape" && pendingDataFilePrompts) {
+        event.preventDefault();
+        setPendingDataFilePrompts(null);
+      } else if (event.key === "Escape" && pendingInputPrompts) {
         event.preventDefault();
         setPendingInputPrompts(null);
       } else if (event.key === "Escape" && inspectedPlot) {
@@ -1137,7 +1159,7 @@ export function EditorWorkspace({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mousedown", onPointerDownOutside);
     };
-  }, [handleRun, handleSave, pendingInputPrompts, inspectedPlot, showOtherLangs]);
+  }, [handleRun, handleSave, pendingDataFilePrompts, pendingInputPrompts, inspectedPlot, showOtherLangs]);
 
   const statusBadge = () => {
     if (!result) return <span className="badge badge-neutral">Ready</span>;
@@ -1591,6 +1613,9 @@ export function EditorWorkspace({
                     type="button"
                     className="console-action-btn"
                     onClick={() => {
+                      setAiFixedLines([]);
+                      setPreFixCode(null);
+                      setErrorBanner(null);
                       setCode("");
                       setResult(null);
                       setBugReport(null);
@@ -1673,7 +1698,7 @@ export function EditorWorkspace({
                         const clean = newDataFileName.trim().replace(/^\/+/, "");
                         if (!clean) return;
                         setDataFiles((prev) =>
-                          prev.some((f) => f.name === clean)
+                          prev.some((f) => f.name.toLowerCase() === clean.toLowerCase())
                             ? prev
                             : [...prev, { name: clean, content: "" }].slice(0, 25)
                         );
@@ -1887,45 +1912,8 @@ export function EditorWorkspace({
                       )}
                       {isScanningBugs ? "Scanning..." : "Find Bugs"}
                     </button>
-                    <button
-            type="button"
-            className="btn"
-            style={
-              autoInstallLibs
-                ? {
-                    borderColor: "rgba(16, 185, 129, 0.45)",
-                    color: "#34d399",
-                    background: "rgba(16, 185, 129, 0.1)",
-                  }
-                : undefined
-            }
-            onClick={() => setAutoInstallLibs((prev) => !prev)}
-            title="Automatically install missing libraries & retry when running complex code"
-          >
-            <Download size={14} />
-            <span>Auto-Libs: {autoInstallLibs ? "ON" : "OFF"}</span>
-          </button>
 
-          <button
-            type="button"
-            className="btn"
-            style={
-              heavyComputeMode
-                ? {
-                    borderColor: "rgba(245, 158, 11, 0.55)",
-                    color: "#fbbf24",
-                    background: "rgba(245, 158, 11, 0.12)",
-                  }
-                : undefined
-            }
-            onClick={() => setHeavyComputeMode((prev) => !prev)}
-            title="Enable 180s extended timeout for heavy C++/Java/Go/PyTorch workloads"
-          >
-            <Zap size={14} />
-            <span>{heavyComputeMode ? "Heavy 180s" : "Standard"}</span>
-          </button>
-
-          {!isReadOnly && (
+                    {!isReadOnly && (
                       <button
                         type="button"
                         className="btn-ai-debug bug-action-ai-btn"
@@ -1943,45 +1931,7 @@ export function EditorWorkspace({
                     )}
                   </div>
 
-                  <button
-            type="button"
-            className="btn"
-            style={
-              autoInstallLibs
-                ? {
-                    borderColor: "rgba(16, 185, 129, 0.45)",
-                    color: "#34d399",
-                    background: "rgba(16, 185, 129, 0.1)",
-                  }
-                : undefined
-            }
-            onClick={() => setAutoInstallLibs((prev) => !prev)}
-            title="Automatically install missing libraries & retry when running complex code"
-          >
-            <Download size={14} />
-            <span>Auto-Libs: {autoInstallLibs ? "ON" : "OFF"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn"
-            style={
-              heavyComputeMode
-                ? {
-                    borderColor: "rgba(245, 158, 11, 0.55)",
-                    color: "#fbbf24",
-                    background: "rgba(245, 158, 11, 0.12)",
-                  }
-                : undefined
-            }
-            onClick={() => setHeavyComputeMode((prev) => !prev)}
-            title="Enable 180s extended timeout for heavy C++/Java/Go/PyTorch workloads"
-          >
-            <Zap size={14} />
-            <span>{heavyComputeMode ? "Heavy 180s" : "Standard"}</span>
-          </button>
-
-          {!isReadOnly && (
+                  {!isReadOnly && (
                     <div className="bug-instruction-row">
                       <input
                         type="text"
@@ -2222,45 +2172,7 @@ export function EditorWorkspace({
                             <div className="bug-item-suggestion">{bug.suggestion}</div>
                           </div>
                         ))}
-                        <button
-            type="button"
-            className="btn"
-            style={
-              autoInstallLibs
-                ? {
-                    borderColor: "rgba(16, 185, 129, 0.45)",
-                    color: "#34d399",
-                    background: "rgba(16, 185, 129, 0.1)",
-                  }
-                : undefined
-            }
-            onClick={() => setAutoInstallLibs((prev) => !prev)}
-            title="Automatically install missing libraries & retry when running complex code"
-          >
-            <Download size={14} />
-            <span>Auto-Libs: {autoInstallLibs ? "ON" : "OFF"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn"
-            style={
-              heavyComputeMode
-                ? {
-                    borderColor: "rgba(245, 158, 11, 0.55)",
-                    color: "#fbbf24",
-                    background: "rgba(245, 158, 11, 0.12)",
-                  }
-                : undefined
-            }
-            onClick={() => setHeavyComputeMode((prev) => !prev)}
-            title="Enable 180s extended timeout for heavy C++/Java/Go/PyTorch workloads"
-          >
-            <Zap size={14} />
-            <span>{heavyComputeMode ? "Heavy 180s" : "Standard"}</span>
-          </button>
-
-          {!isReadOnly && (
+                        {!isReadOnly && (
                           <button
                             type="button"
                             className="btn-ai-debug full-width"
@@ -2871,7 +2783,7 @@ export function EditorWorkspace({
           onClick={() => setPendingDataFilePrompts(null)}
         >
           <form
-            className="modal-card interactive-input-modal"
+            className="interactive-input-modal"
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
@@ -2883,119 +2795,126 @@ export function EditorWorkspace({
               void runWithStdin("", code, undefined, nextFiles);
             }}
           >
-            <div className="modal-header">
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <div className="interactive-input-badge">
-                  <Upload size={16} />
-                </div>
+            <div className="interactive-input-head">
+              <div className="interactive-input-title">
+                <Upload size={16} color="var(--accent-cyan)" />
                 <div>
-                  <h3 style={{ margin: 0, fontSize: 16 }}>Upload Dataset from Your Device</h3>
-                  <p className="muted-caption" style={{ margin: "2px 0 0" }}>
-                    Your code references {pendingDataFilePrompts.length === 1 ? "a local file" : `${pendingDataFilePrompts.length} local files`} not yet attached to this project.
-                  </p>
+                  <strong>Upload Dataset from Your Device</strong>
+                  <div className="interactive-input-sub">
+                    Your code references{" "}
+                    {pendingDataFilePrompts.length === 1
+                      ? "a local file"
+                      : `${pendingDataFilePrompts.length} local files`}{" "}
+                    not yet attached to this project
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setPendingDataFilePrompts(null)}
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="interactive-input-body">
-              <div className="interactive-input-list">
-                {pendingDataFilePrompts.map((ref) => {
-                  const staged = queuedDataFiles[ref.targetName];
-                  return (
-                    <div key={ref.targetName} className="interactive-input-field">
-                      <span
-                        className="interactive-input-label"
-                        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
-                      >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          <FileText size={13} color="var(--accent-cyan)" />
-                          <span>
-                            Expected: <code>{ref.targetName}</code>
-                            {ref.rawRef !== ref.targetName && (
-                              <span style={{ opacity: 0.72, fontSize: 11, marginLeft: 6 }}>
-                                (from <code>{ref.rawRef}</code>)
-                              </span>
-                            )}
-                          </span>
-                        </span>
-                        {staged && (
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              color: "#34d399",
-                              fontSize: 11.5,
-                              fontWeight: 600,
-                            }}
-                          >
-                            <Check size={12} />
-                            Ready
-                          </span>
-                        )}
-                      </span>
-                      <label
-                        className="btn"
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 8,
-                          cursor: "pointer",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Upload size={14} />
-                        <span>
-                          {staged
-                            ? `Replace "${ref.targetName}" (${Math.max(1, Math.round(staged.content.length / 1024))} KB loaded)`
-                            : `Choose "${ref.targetName}" from device...`}
-                        </span>
-                        <input
-                          type="file"
-                          style={{ display: "none" }}
-                          onChange={(ev) => {
-                            const f = ev.target.files?.[0];
-                            ev.target.value = "";
-                            if (!f) return;
-                            void readBrowserDataFile(f, ref.targetName)
-                              .then((loaded) => {
-                                setQueuedDataFiles((prev) => ({
-                                  ...prev,
-                                  [ref.targetName]: {
-                                    name: loaded.name,
-                                    content: loaded.content,
-                                  },
-                                }));
-                              })
-                              .catch((err) => {
-                                setErrorBanner(
-                                  err instanceof Error
-                                    ? err.message
-                                    : `Could not read '${f.name}'.`
-                                );
-                              });
-                          }}
-                        />
-                      </label>
-                    </div>
-                  );
-                })}
+              <div className="interactive-input-head-actions">
+                <button
+                  type="button"
+                  className="arrow-nav-btn"
+                  onClick={() => setPendingDataFilePrompts(null)}
+                  aria-label="Close"
+                >
+                  <X size={15} />
+                </button>
               </div>
-              <p className="muted-caption" style={{ margin: "10px 0 0", fontSize: 11.5 }}>
-                Uploaded files are saved cleanly in your project Data Files (max 1 MB each) and local paths like{" "}
-                <code>C:\Users\...\file.csv</code> automatically map to the uploaded dataset.
-              </p>
             </div>
 
-            <div className="modal-footer interactive-input-footer">
+            <div className="interactive-input-fields">
+              {pendingDataFilePrompts.map((ref) => {
+                const staged = queuedDataFiles[ref.targetName];
+                return (
+                  <div key={ref.targetName} className="interactive-input-field">
+                    <span
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <FileText size={13} color="var(--accent-cyan)" />
+                        <span>
+                          Expected: <code>{ref.targetName}</code>
+                          {ref.rawRef !== ref.targetName && (
+                            <span style={{ opacity: 0.72, fontSize: "0.75rem", marginLeft: 6 }}>
+                              (from <code>{ref.rawRef}</code>)
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {staged && (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            color: "#34d399",
+                            fontSize: "0.74rem",
+                            fontWeight: 600,
+                          }}
+                        >
+                          <Check size={12} />
+                          Ready
+                        </span>
+                      )}
+                    </span>
+                    <label
+                      className="btn"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        cursor: "pointer",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Upload size={14} />
+                      <span>
+                        {staged
+                          ? `Replace "${ref.targetName}" (${Math.max(1, Math.round(staged.content.length / 1024))} KB loaded)`
+                          : `Choose "${ref.targetName}" from device...`}
+                      </span>
+                      <input
+                        type="file"
+                        style={{ display: "none" }}
+                        onChange={(ev) => {
+                          const f = ev.target.files?.[0];
+                          ev.target.value = "";
+                          if (!f) return;
+                          void readBrowserDataFile(f, ref.targetName)
+                            .then((loaded) => {
+                              setQueuedDataFiles((prev) => ({
+                                ...prev,
+                                [ref.targetName]: {
+                                  name: loaded.name,
+                                  content: loaded.content,
+                                },
+                              }));
+                            })
+                            .catch((err) => {
+                              setErrorBanner(
+                                err instanceof Error
+                                  ? err.message
+                                  : `Could not read '${f.name}'.`
+                              );
+                            });
+                        }}
+                      />
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="interactive-input-sub">
+              Uploaded files are saved in your project Data Files (max 1 MB each) and local paths like{" "}
+              <code>C:\Users\...\file.csv</code> automatically map to the uploaded dataset.
+            </div>
+
+            <div className="interactive-input-footer">
               <button
                 type="button"
                 className="btn"

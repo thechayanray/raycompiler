@@ -207,9 +207,15 @@ export function LibrariesModal({
               )}
             </form>
           )}
-          {!supportsInstall && (
+          {packagesState && !supportsInstall && (
             <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
               {language.name} uses its built-in standard runtime libraries and host tools.
+            </div>
+          )}
+          {!packagesState && (
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: "0.82rem", color: "var(--text-secondary)" }}>
+              <Loader2 size={14} className="spin" />
+              Loading {language.name} libraries catalog...
             </div>
           )}
         </div>

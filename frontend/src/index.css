@@ -142,7 +142,7 @@ textarea {
   gap: 16px;
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 45;
 }
 
 .topbar-left {
@@ -563,6 +563,8 @@ textarea {
 }
 
 .editor-toolbar {
+  position: relative;
+  z-index: 30;
   padding: 10px 18px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid rgba(56, 189, 248, 0.25);
@@ -666,14 +668,13 @@ textarea {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: 280px;
-  max-width: calc(100vw - 24px);
+  width: min(280px, calc(100vw - 24px));
   padding: 10px;
   border-radius: 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
-  z-index: 40;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1007,6 +1008,7 @@ textarea {
 
 .language-dock-shell {
   position: relative;
+  z-index: 25;
   display: flex;
   flex-shrink: 0;
 }
@@ -6579,10 +6581,12 @@ textarea {
 
   .toolbar-tools-group .btn-segment {
     width: 100%;
+    min-height: 36px;
     justify-content: center;
     padding: 7px 6px;
     font-size: 0.76rem;
     gap: 4px;
+    white-space: nowrap;
   }
 
   .compute-menu-anchor {
