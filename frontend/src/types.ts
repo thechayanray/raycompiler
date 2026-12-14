@@ -23,6 +23,7 @@ export interface ExecutionResult {
   duration_ms: number;
   missing_library?: string | null;
   missing_package?: string | null;
+  missing_data_file?: string | null;
   images?: string[];
   html_preview?: string | null;
   auto_installed_packages?: string[];

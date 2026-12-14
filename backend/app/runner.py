@@ -37,6 +37,7 @@ from .packages import (
     RUNTIMES_DIR,
     SYSTEM_NLTK_DIR,
     USER_LIBS_DIR,
+    detect_missing_data_file,
     detect_missing_library,
     ensure_cpp_bits_header,
     install_package,
@@ -59,6 +60,7 @@ class ExecutionResult:
     duration_ms: int
     missing_library: Optional[str] = None
     missing_package: Optional[str] = None
+    missing_data_file: Optional[str] = None
     images: list[str] = field(default_factory=list)
     html_preview: Optional[str] = None
     auto_installed_packages: list[str] = field(default_factory=list)
@@ -514,6 +516,7 @@ def execute_local(
             images_dir if language == "python" else None,
             theme=theme,
         )
+        exec_env["RAY_DATA_DIR"] = str(workdir)
 
         _prepare_workdir_links(language, workdir, code)
 
@@ -583,6 +586,11 @@ def execute_local(
         missing_lib, missing_pkg = (
             detect_missing_library(language, stderr, "") if run_rc != 0 else (None, None)
         )
+        missing_data = (
+            detect_missing_data_file(language, stderr, "")
+            if (run_rc != 0 and not missing_pkg)
+            else None
+        )
         return ExecutionResult(
             status=status,
             stdout=stdout,
@@ -592,6 +600,7 @@ def execute_local(
             duration_ms=elapsed,
             missing_library=missing_lib,
             missing_package=missing_pkg,
+            missing_data_file=missing_data,
             images=images,
         )
 
@@ -644,6 +653,8 @@ async def execute_via_colab(
             duration_ms=int(data.get("duration_ms", 0)),
             missing_library=data.get("missing_library") or missing_lib,
             missing_package=data.get("missing_package") or missing_pkg,
+            missing_data_file=data.get("missing_data_file")
+            or (detect_missing_data_file(language, stderr, compile_out) if not missing_pkg else None),
             images=images,
         )
     except (httpx.HTTPError, ValueError):
@@ -849,6 +860,7 @@ async def execute_interactive_ws(
             images_dir if language == "python" else None,
             theme=theme,
         )
+        exec_env["RAY_DATA_DIR"] = str(workdir)
         _prepare_workdir_links(language, workdir, code)
 
         src_path, compile_cmd, run_cmd = _resolve_commands(
@@ -1069,6 +1081,11 @@ async def execute_interactive_ws(
         missing_lib, missing_pkg = (
             detect_missing_library(language, final_stdout, "") if rc != 0 and not user_stopped and not timed_out else (None, None)
         )
+        missing_data = (
+            detect_missing_data_file(language, final_stdout, "")
+            if (rc != 0 and not user_stopped and not timed_out and not missing_pkg)
+            else None
+        )
         with suppress(Exception):
             await websocket.send_json({
                 "type": "done",
@@ -1081,6 +1098,7 @@ async def execute_interactive_ws(
                     "duration_ms": elapsed,
                     "missing_library": missing_lib,
                     "missing_package": missing_pkg,
+                    "missing_data_file": missing_data,
                     "images": images,
                 },
             })

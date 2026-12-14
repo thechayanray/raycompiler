@@ -2178,6 +2178,74 @@ class RayCompilerTests(unittest.TestCase):
         fetched = self.client.get(f"/api/projects/{proj['id']}").json()["project"]
         self.assertEqual(fetched["data_files"], [{"name": "notes.txt", "content": "saved-corpus"}])
 
+        # 5. Missing dataset detection & Windows/macOS local path auto-mapping
+        from app.packages import detect_missing_data_file
+
+        self.assertEqual(
+            detect_missing_data_file(
+                "python",
+                "FileNotFoundError: [Errno 2] No such file or directory: 'C:\\\\Users\\\\ray\\\\students.csv'",
+            ),
+            "C:\\Users\\ray\\students.csv",
+        )
+        self.assertEqual(
+            detect_missing_data_file(
+                "javascript",
+                "Error: ENOENT: no such file or directory, open 'dataset/iris.json'",
+            ),
+            "dataset/iris.json",
+        )
+        self.assertEqual(
+            detect_missing_data_file(
+                "java",
+                "java.io.FileNotFoundException: scores.txt (No such file or directory)",
+            ),
+            "scores.txt",
+        )
+        self.assertIsNone(
+            detect_missing_data_file(
+                "python",
+                "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/ray_exec_xyz/internal.py'",
+            )
+        )
+
+        # POST /api/execute flags missing_data_file on FileNotFoundError
+        missing_exec = self.client.post(
+            "/api/execute",
+            json={
+                "language": "python",
+                "code": "print(open('missing_scores.csv').read())",
+            },
+        )
+        self.assertEqual(missing_exec.status_code, 200, missing_exec.text)
+        missing_payload = missing_exec.json()
+        self.assertEqual(missing_payload["status"], "runtime_error")
+        self.assertEqual(missing_payload.get("missing_data_file"), "missing_scores.csv")
+
+        # Uploading the dataset lets local Windows/macOS paths in Python resolve transparently
+        win_mac_exec = self.client.post(
+            "/api/execute",
+            json={
+                "language": "python",
+                "code": (
+                    "import os\n"
+                    "win_path = r'C:\\Users\\chayan\\Downloads\\missing_scores.csv'\n"
+                    "mac_path = '/Users/chayan/Desktop/missing_scores.csv'\n"
+                    "assert os.path.exists(win_path) and os.path.isfile(mac_path)\n"
+                    "print('WIN_OK=' + open(win_path).read().strip().replace('\\n', '|'))\n"
+                    "print('MAC_OK=' + open(mac_path).read().strip().replace('\\n', '|'))\n"
+                ),
+                "data_files": [
+                    {"name": "missing_scores.csv", "content": "name,score\nray,99"}
+                ],
+            },
+        )
+        self.assertEqual(win_mac_exec.status_code, 200, win_mac_exec.text)
+        win_mac_json = win_mac_exec.json()
+        self.assertEqual(win_mac_json["status"], "success", win_mac_json)
+        self.assertIn("WIN_OK=name,score|ray,99", win_mac_json["stdout"])
+        self.assertIn("MAC_OK=name,score|ray,99", win_mac_json["stdout"])
+
     def test_database_snapshot_sync_and_restore_across_container_reset(self) -> None:
         from app import db_sync
 

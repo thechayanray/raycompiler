@@ -134,6 +134,7 @@ class ExecuteResponse(BaseModel):
     duration_ms: int
     missing_library: Optional[str] = None
     missing_package: Optional[str] = None
+    missing_data_file: Optional[str] = None
     images: list[str] = Field(default_factory=list)
     html_preview: Optional[str] = None
     auto_installed_packages: list[str] = Field(default_factory=list)
@@ -493,6 +494,7 @@ async def run_code(payload: ExecuteRequest) -> ExecuteResponse:
         duration_ms=result.duration_ms,
         missing_library=result.missing_library,
         missing_package=result.missing_package,
+        missing_data_file=result.missing_data_file,
         images=result.images,
         html_preview=result.html_preview,
         auto_installed_packages=result.auto_installed_packages,

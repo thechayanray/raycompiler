@@ -1277,6 +1277,47 @@ def detect_missing_library(
     return None, None
 
 
+DATA_FILE_EXT_RE = re.compile(
+    r"\.(?:csv|tsv|json|jsonl|ndjson|txt|xlsx|xls|parquet|feather|xml|yaml|yml|ini|cfg|conf|dat|db|sqlite|sqlite3|png|jpg|jpeg|gif|webp|bmp|pdf|docx|pptx|pkl|pickle|npy|npz|mat|lex|log)$",
+    re.IGNORECASE,
+)
+
+
+def detect_missing_data_file(
+    language: str,
+    stderr: str,
+    compile_output: str = "",
+) -> Optional[str]:
+    """Detect missing dataset or input file path from execution errors."""
+    combined = "\n".join(part for part in [stderr, compile_output] if part)
+    if not combined:
+        return None
+
+    patterns = [
+        r"FileNotFoundError:\s+\[Errno 2\]\s+No such file or directory:\s+['\"]([^'\"]+)['\"]",
+        r"FileNotFoundError:\s+\[Errno 2\]\s+File\s+b?['\"]([^'\"]+)['\"]\s+does not exist",
+        r"ENOENT:\s+no such file or directory,\s+(?:open|stat|scandir|readFile)\s+['\"]([^'\"]+)['\"]",
+        r"(?:FileNotFoundException|NoSuchFileException):\s+([^\s(]+)",
+        r"open\s+([^\s:]+):\s+no such file or directory",
+        r"No such file or directory @ (?:rb_sysopen|dir_initialize)\s+-\s+([^\r\n]+)",
+        r"(?:file_get_contents|fopen)\(([^)]+)\):\s+Failed to open stream:\s+No such file or directory",
+    ]
+    for pat in patterns:
+        m = re.search(pat, combined)
+        if m:
+            candidate = m.group(1).strip().strip("\"'").replace("\\\\", "\\")
+            if candidate and not candidate.startswith(("/tmp/ray_exec_", "/usr/", "/app/", "/lib/")):
+                return candidate
+
+    m_generic = re.search(r"['\"]?([^\s'\"]+)['\"]?\s*:\s*No such file or directory", combined)
+    if m_generic:
+        candidate = m_generic.group(1).strip().strip("\"'").replace("\\\\", "\\")
+        if DATA_FILE_EXT_RE.search(candidate) and not candidate.startswith(("/tmp/ray_exec_", "/usr/", "/app/")):
+            return candidate
+    _ = language
+    return None
+
+
 def _summarize_installer_error(raw_output: str, pkg_label: str) -> str:
     text = raw_output.strip()
     if not text:

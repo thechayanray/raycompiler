@@ -648,3 +648,60 @@ try:
         sys.setrecursionlimit(4000)
 except Exception:
     pass
+
+
+_RAY_DATA_DIR_RAW = os.environ.get("RAY_DATA_DIR", "").strip()
+if _RAY_DATA_DIR_RAW:
+    _ORIG_OPEN = builtins.open
+    _ORIG_PATH_EXISTS = os.path.exists
+    _ORIG_PATH_ISFILE = os.path.isfile
+
+    def _remap_uploaded_data_path(path_arg):
+        if not isinstance(path_arg, (str, os.PathLike)):
+            return path_arg
+        raw = os.fspath(path_arg)
+        if not isinstance(raw, str) or not raw or _ORIG_PATH_EXISTS(raw):
+            return path_arg
+        norm = raw.replace("\\", "/").rstrip("/")
+        base = norm.split("/")[-1]
+        if not base or base in {".", ".."}:
+            return path_arg
+        candidate = Path(_RAY_DATA_DIR_RAW) / base
+        if _ORIG_PATH_ISFILE(candidate):
+            return str(candidate) if isinstance(path_arg, str) else candidate
+        return path_arg
+
+    def _ray_open(file, mode="r", *args, **kwargs):
+        is_read = isinstance(mode, str) and not any(ch in mode for ch in ("w", "a", "x", "+"))
+        target = _remap_uploaded_data_path(file) if is_read else file
+        return _ORIG_OPEN(target, mode, *args, **kwargs)
+
+    def _ray_exists(path):
+        return _ORIG_PATH_EXISTS(_remap_uploaded_data_path(path))
+
+    def _ray_isfile(path):
+        return _ORIG_PATH_ISFILE(_remap_uploaded_data_path(path))
+
+    builtins.open = _ray_open
+    os.path.exists = _ray_exists
+    os.path.isfile = _ray_isfile
+
+    _prev_import = builtins.__import__
+
+    def _ray_data_import(name, globals=None, locals=None, fromlist=(), level=0):
+        mod = _prev_import(name, globals, locals, fromlist, level)
+        if name == "pandas" or name.startswith("pandas."):
+            pd_mod = sys.modules.get("pandas")
+            if pd_mod is not None and not getattr(pd_mod, "_ray_data_hooked", False):
+                pd_mod._ray_data_hooked = True  # type: ignore[attr-defined]
+                for fn_name in ("read_csv", "read_excel", "read_json", "read_table", "read_parquet"):
+                    orig_fn = getattr(pd_mod, fn_name, None)
+                    if callable(orig_fn):
+                        def _make_pd_wrapper(orig):
+                            def _wrapped(filepath_or_buffer, *args, **kwargs):
+                                return orig(_remap_uploaded_data_path(filepath_or_buffer), *args, **kwargs)
+                            return _wrapped
+                        setattr(pd_mod, fn_name, _make_pd_wrapper(orig_fn))
+        return mod
+
+    builtins.__import__ = _ray_data_import

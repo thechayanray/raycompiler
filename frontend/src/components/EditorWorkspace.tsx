@@ -75,6 +75,13 @@ import {
   extractInteractiveInputPrompts,
   type DetectedInputPrompt,
 } from "../utils/inputPrompts";
+import {
+  extractMissingDataFiles,
+  mergeDataFiles,
+  readBrowserDataFile,
+  resolveTargetDataFileName,
+  type DetectedDataFileRef,
+} from "../utils/dataFilePrompts";
 
 ensureMonacoReady();
 
@@ -165,6 +172,9 @@ export function EditorWorkspace({
   const [isSaving, setIsSaving] = useState(false);
   const [isInstallingLib, setIsInstallingLib] = useState(false);
   const [dismissedMissingLib, setDismissedMissingLib] = useState(false);
+  const [dismissedMissingDataFile, setDismissedMissingDataFile] = useState(false);
+  const [uploadingDataFile, setUploadingDataFile] = useState(false);
+  const missingDataFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isLibrariesOpen, setIsLibrariesOpen] = useState(false);
   const [packagesState, setPackagesState] = useState<PackagesResponse | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
@@ -192,6 +202,10 @@ export function EditorWorkspace({
   const [inputValues, setInputValues] = useState<string[]>([]);
   const [rawInputMode, setRawInputMode] = useState(false);
   const [rawInputText, setRawInputText] = useState("");
+  const [pendingDataFilePrompts, setPendingDataFilePrompts] = useState<
+    DetectedDataFileRef[] | null
+  >(null);
+  const [queuedDataFiles, setQueuedDataFiles] = useState<Record<string, DataFile>>({});
   const [executionPhase, setExecutionPhase] = useState<"compiling" | "running" | "installing" | null>(null);
   const [autoInstallLibs, setAutoInstallLibs] = useState(true);
   const [heavyComputeMode, setHeavyComputeMode] = useState(false);
@@ -673,8 +687,15 @@ export function EditorWorkspace({
   }, []);
 
   const finalizeExecutionResult = useCallback(
-    async (execResult: ExecutionResult, targetCode: string, stdinUsed: string, timeoutUsed?: number) => {
+    async (
+      execResult: ExecutionResult,
+      targetCode: string,
+      stdinUsed: string,
+      timeoutUsed?: number,
+      dataFilesOverride?: DataFile[]
+    ) => {
       execStreamRef.current = null;
+      const activeDataFiles = dataFilesOverride ?? dataFiles;
       const missingPkg = execResult.missing_package;
       if (
         autoInstallLibs &&
@@ -697,7 +718,7 @@ export function EditorWorkspace({
             theme,
             timeout_seconds: timeoutUsed,
             auto_install: true,
-            data_files: dataFiles,
+            data_files: activeDataFiles,
           });
           const mergedLoaded = Array.from(
             new Set([
@@ -706,7 +727,13 @@ export function EditorWorkspace({
             ])
           );
           rerun.auto_installed_packages = mergedLoaded;
-          await finalizeExecutionResult(rerun, targetCode, stdinUsed, timeoutUsed);
+          await finalizeExecutionResult(
+            rerun,
+            targetCode,
+            stdinUsed,
+            timeoutUsed,
+            activeDataFiles
+          );
           return;
         } catch {
           // Fall through to normal error display with manual install prompt
@@ -756,10 +783,16 @@ export function EditorWorkspace({
   );
 
   const runWithStdin = useCallback(
-    async (stdinPayload: string, codeOverride?: string, timeoutOverride?: number) => {
+    async (
+      stdinPayload: string,
+      codeOverride?: string,
+      timeoutOverride?: number,
+      dataFilesOverride?: DataFile[]
+    ) => {
       if (isRunning) return;
       const targetCode = codeOverride ?? code;
       const requestedTimeout = timeoutOverride ?? (heavyComputeMode ? 180 : undefined);
+      const activeDataFiles = dataFilesOverride ?? dataFiles;
       autoRetryStateRef.current = { count: 0, seen: new Set(), loaded: [] };
       execStreamRef.current?.close();
       if (window.innerWidth <= 900) {
@@ -774,6 +807,7 @@ export function EditorWorkspace({
       setTerminalInput("");
       setErrorBanner(null);
       setDismissedMissingLib(false);
+      setDismissedMissingDataFile(false);
       setAiFixSummary(null);
 
       try {
@@ -785,7 +819,7 @@ export function EditorWorkspace({
             theme,
             timeout_seconds: requestedTimeout,
             auto_install: autoInstallLibs,
-            data_files: dataFiles,
+            data_files: activeDataFiles,
           },
           {
             onStatus(phase) {
@@ -799,7 +833,13 @@ export function EditorWorkspace({
               }
             },
             onDone(execResult) {
-              void finalizeExecutionResult(execResult, targetCode, stdinPayload, requestedTimeout);
+              void finalizeExecutionResult(
+                execResult,
+                targetCode,
+                stdinPayload,
+                requestedTimeout,
+                activeDataFiles
+              );
             },
             onFallbackNeeded() {
               execStreamRef.current = null;
@@ -810,10 +850,16 @@ export function EditorWorkspace({
                 theme,
                 timeout_seconds: requestedTimeout,
                 auto_install: autoInstallLibs,
-                data_files: dataFiles,
+                data_files: activeDataFiles,
               })
                 .then((execResult) => {
-                  void finalizeExecutionResult(execResult, targetCode, stdinPayload, requestedTimeout);
+                  void finalizeExecutionResult(
+                    execResult,
+                    targetCode,
+                    stdinPayload,
+                    requestedTimeout,
+                    activeDataFiles
+                  );
                 })
                 .catch((err) => {
                   setErrorBanner(err instanceof Error ? err.message : "Failed to run code.");
@@ -902,8 +948,14 @@ export function EditorWorkspace({
       reportEmptyCodeDetection();
       return;
     }
+    const missingDataRefs = extractMissingDataFiles(languageId, code, dataFiles);
+    if (missingDataRefs.length > 0) {
+      setQueuedDataFiles({});
+      setPendingDataFilePrompts(missingDataRefs);
+      return;
+    }
     await runWithStdin("", code);
-  }, [isRunning, code, runWithStdin, reportEmptyCodeDetection]);
+  }, [isRunning, languageId, code, dataFiles, runWithStdin, reportEmptyCodeDetection]);
 
   const handleOpenBatchInputModal = useCallback(() => {
     if (isRunning) return;
@@ -947,6 +999,28 @@ export function EditorWorkspace({
     } finally {
       setIsInstallingLib(false);
       setIsRunning(false);
+    }
+  };
+
+  const handleUploadMissingDataFile = async (missingRef: string, file: File) => {
+    if (uploadingDataFile || isRunning) return;
+    setUploadingDataFile(true);
+    setErrorBanner(null);
+    try {
+      const targetName = resolveTargetDataFileName(missingRef);
+      const uploaded = await readBrowserDataFile(file, targetName);
+      const nextFiles = mergeDataFiles(dataFiles, [
+        { name: uploaded.name, content: uploaded.content },
+      ]);
+      setDataFiles(nextFiles);
+      setDismissedMissingDataFile(false);
+      await runWithStdin(rawInputText, code, undefined, nextFiles);
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : `Could not upload dataset '${file.name}'.`
+      );
+    } finally {
+      setUploadingDataFile(false);
     }
   };
 
@@ -1566,24 +1640,18 @@ export function EditorWorkspace({
                   onChange={(e) => {
                     const files = Array.from(e.target.files ?? []);
                     files.forEach((f) => {
-                      if (f.size > 1_000_000) {
-                        setErrorBanner(`Data file '${f.name}' exceeds 1 MB limit.`);
-                        return;
-                      }
-                      const reader = new FileReader();
-                      const isText =
-                        f.type.startsWith("text/") ||
-                        /\.(txt|csv|tsv|json|yaml|yml|xml|md|lex|dat|ini|sql|log)$/i.test(f.name);
-                      reader.onload = () => {
-                        const val = typeof reader.result === "string" ? reader.result : "";
-                        setDataFiles((prev) => {
-                          const next = prev.filter((item) => item.name !== f.name);
-                          return [...next, { name: f.name, content: val }].slice(0, 25);
+                      void readBrowserDataFile(f)
+                        .then((loaded) => {
+                          setDataFiles((prev) =>
+                            mergeDataFiles(prev, [{ name: loaded.name, content: loaded.content }])
+                          );
+                          if (loaded.isText) setEditingDataFile(loaded.name);
+                        })
+                        .catch((err) => {
+                          setErrorBanner(
+                            err instanceof Error ? err.message : `Could not read '${f.name}'.`
+                          );
                         });
-                        if (isText) setEditingDataFile(f.name);
-                      };
-                      if (isText) reader.readAsText(f);
-                      else reader.readAsDataURL(f);
                     });
                     e.target.value = "";
                   }}
@@ -2502,6 +2570,59 @@ export function EditorWorkspace({
                     </div>
                   )}
 
+                  {outputTab !== "plots" &&
+                    result.missing_data_file &&
+                    !dismissedMissingDataFile && (
+                      <div className="missing-lib-prompt" style={{ marginBottom: 10 }}>
+                        <div className="missing-lib-head">
+                          <FileText size={17} color="var(--accent-cyan)" />
+                          <div>
+                            <strong>
+                              Dataset &ldquo;{resolveTargetDataFileName(result.missing_data_file)}&rdquo; not found
+                            </strong>
+                            <div className="missing-lib-sub">
+                              Upload the dataset file (CSV, JSON, TXT, Excel, etc.) from your device and re-run automatically.
+                            </div>
+                          </div>
+                        </div>
+                        <input
+                          ref={missingDataFileInputRef}
+                          type="file"
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const selected = e.target.files?.[0];
+                            const expected = result.missing_data_file;
+                            e.target.value = "";
+                            if (selected && expected) {
+                              void handleUploadMissingDataFile(expected, selected);
+                            }
+                          }}
+                        />
+                        <div className="missing-lib-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={uploadingDataFile}
+                            onClick={() => missingDataFileInputRef.current?.click()}
+                          >
+                            {uploadingDataFile ? (
+                              <Loader2 size={14} className="spin" />
+                            ) : (
+                              <Upload size={14} />
+                            )}
+                            {uploadingDataFile ? "Uploading..." : "Upload File & Run"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setDismissedMissingDataFile(true)}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                   {outputTab !== "plots" && result.compile_output && (
                     <section className="console-section console-compile">
                       <div className="console-section-head">
@@ -2735,6 +2856,164 @@ export function EditorWorkspace({
               <button type="submit" className="btn btn-primary">
                 <Play size={14} />
                 Run with Input
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {pendingDataFilePrompts && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Upload required dataset files"
+          onClick={() => setPendingDataFilePrompts(null)}
+        >
+          <form
+            className="modal-card interactive-input-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const uploadedList = Object.values(queuedDataFiles);
+              const nextFiles = mergeDataFiles(dataFiles, uploadedList);
+              setDataFiles(nextFiles);
+              setPendingDataFilePrompts(null);
+              setQueuedDataFiles({});
+              void runWithStdin("", code, undefined, nextFiles);
+            }}
+          >
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="interactive-input-badge">
+                  <Upload size={16} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Upload Dataset from Your Device</h3>
+                  <p className="muted-caption" style={{ margin: "2px 0 0" }}>
+                    Your code references {pendingDataFilePrompts.length === 1 ? "a local file" : `${pendingDataFilePrompts.length} local files`} not yet attached to this project.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setPendingDataFilePrompts(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="interactive-input-body">
+              <div className="interactive-input-list">
+                {pendingDataFilePrompts.map((ref) => {
+                  const staged = queuedDataFiles[ref.targetName];
+                  return (
+                    <div key={ref.targetName} className="interactive-input-field">
+                      <span
+                        className="interactive-input-label"
+                        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <FileText size={13} color="var(--accent-cyan)" />
+                          <span>
+                            Expected: <code>{ref.targetName}</code>
+                            {ref.rawRef !== ref.targetName && (
+                              <span style={{ opacity: 0.72, fontSize: 11, marginLeft: 6 }}>
+                                (from <code>{ref.rawRef}</code>)
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        {staged && (
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 4,
+                              color: "#34d399",
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Check size={12} />
+                            Ready
+                          </span>
+                        )}
+                      </span>
+                      <label
+                        className="btn"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 8,
+                          cursor: "pointer",
+                          justifyContent: "center",
+                        }}
+                      >
+                        <Upload size={14} />
+                        <span>
+                          {staged
+                            ? `Replace "${ref.targetName}" (${Math.max(1, Math.round(staged.content.length / 1024))} KB loaded)`
+                            : `Choose "${ref.targetName}" from device...`}
+                        </span>
+                        <input
+                          type="file"
+                          style={{ display: "none" }}
+                          onChange={(ev) => {
+                            const f = ev.target.files?.[0];
+                            ev.target.value = "";
+                            if (!f) return;
+                            void readBrowserDataFile(f, ref.targetName)
+                              .then((loaded) => {
+                                setQueuedDataFiles((prev) => ({
+                                  ...prev,
+                                  [ref.targetName]: {
+                                    name: loaded.name,
+                                    content: loaded.content,
+                                  },
+                                }));
+                              })
+                              .catch((err) => {
+                                setErrorBanner(
+                                  err instanceof Error
+                                    ? err.message
+                                    : `Could not read '${f.name}'.`
+                                );
+                              });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="muted-caption" style={{ margin: "10px 0 0", fontSize: 11.5 }}>
+                Uploaded files are saved cleanly in your project Data Files (max 1 MB each) and local paths like{" "}
+                <code>C:\Users\...\file.csv</code> automatically map to the uploaded dataset.
+              </p>
+            </div>
+
+            <div className="modal-footer interactive-input-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setPendingDataFilePrompts(null);
+                  setQueuedDataFiles({});
+                  void runWithStdin("", code);
+                }}
+              >
+                Run Without Uploading
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={Object.keys(queuedDataFiles).length === 0}
+              >
+                <Play size={14} />
+                Upload &amp; Run Code
               </button>
             </div>
           </form>
