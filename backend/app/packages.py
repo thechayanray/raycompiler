@@ -573,8 +573,14 @@ def resolve_html_vendor_file(asset_path: str) -> Optional[Path]:
     return None
 
 
+_CPP_BITS_READY: Optional[Path] = None
+
+
 def ensure_cpp_bits_header() -> Path:
     """Create a portable C++20 <bits/stdc++.h> header for C++ if missing."""
+    global _CPP_BITS_READY
+    if _CPP_BITS_READY is not None and _CPP_BITS_READY == CPP_INCLUDE_DIR and (CPP_INCLUDE_DIR / "bits" / "stdc++.h").exists():
+        return CPP_INCLUDE_DIR
     bits_dir = CPP_INCLUDE_DIR / "bits"
     header = bits_dir / "stdc++.h"
     content = (
@@ -624,6 +630,7 @@ def ensure_cpp_bits_header() -> Path:
     if not header.exists() or "#include <ranges>" not in header.read_text(encoding="utf-8"):
         bits_dir.mkdir(parents=True, exist_ok=True)
         header.write_text(content, encoding="utf-8")
+    _CPP_BITS_READY = CPP_INCLUDE_DIR
     return CPP_INCLUDE_DIR
 
 

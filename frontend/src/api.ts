@@ -169,9 +169,26 @@ export function openExecutionStream(
   const ws = new WebSocket(wsUrl);
   let settled = false;
   let opened = false;
+  const connectTimer = window.setTimeout(() => {
+    if (!opened && !settled) {
+      settled = true;
+      withClose();
+      handlers.onFallbackNeeded?.();
+    }
+  }, 4000);
+
+  const withClose = () => {
+    window.clearTimeout(connectTimer);
+    try {
+      ws.close();
+    } catch {
+      // Ignore socket teardown errors.
+    }
+  };
 
   ws.onopen = () => {
     opened = true;
+    window.clearTimeout(connectTimer);
     ws.send(
       JSON.stringify({
         type: "start",
@@ -199,6 +216,7 @@ export function openExecutionStream(
         handlers.onChunk?.(msg.stream === "stderr" ? "stderr" : "stdout", msg.text);
       } else if (msg.type === "done" && msg.result) {
         settled = true;
+        window.clearTimeout(connectTimer);
         handlers.onDone(msg.result as ExecutionResult);
         ws.close();
       }
@@ -208,6 +226,7 @@ export function openExecutionStream(
   };
 
   ws.onerror = () => {
+    window.clearTimeout(connectTimer);
     if (!opened && !settled) {
       settled = true;
       handlers.onFallbackNeeded?.();
@@ -215,6 +234,7 @@ export function openExecutionStream(
   };
 
   ws.onclose = () => {
+    window.clearTimeout(connectTimer);
     if (!opened && !settled) {
       settled = true;
       handlers.onFallbackNeeded?.();
@@ -247,12 +267,13 @@ export function openExecutionStream(
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "stop" }));
       } else if (ws.readyState === WebSocket.CONNECTING) {
-        ws.close();
+        settled = true;
+        withClose();
       }
     },
     close() {
       settled = true;
-      ws.close();
+      withClose();
     },
   };
 }

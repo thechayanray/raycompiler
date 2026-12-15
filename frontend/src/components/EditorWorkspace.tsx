@@ -48,6 +48,7 @@ import {
   createProject,
   debugCodeWithAi,
   executeCode,
+  fetchHealth,
   fetchPackages,
   installPackage,
   openExecutionStream,
@@ -281,6 +282,16 @@ export function EditorWorkspace({
       cancelled = true;
     };
   }, [languageId]);
+
+  useEffect(() => {
+    void fetchHealth().catch(() => undefined);
+    const keepWarmTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchHealth().catch(() => undefined);
+      }
+    }, 210_000);
+    return () => window.clearInterval(keepWarmTimer);
+  }, []);
 
   useEffect(() => {
     if (!isLibrariesOpen || packagesState?.language === languageId) return;
@@ -821,7 +832,9 @@ export function EditorWorkspace({
         setMobilePane("output");
       }
       setIsRunning(true);
-      setExecutionPhase("running");
+      setExecutionPhase(
+        ["cpp", "c", "java", "go", "rust"].includes(languageId) ? "compiling" : "running"
+      );
       setResult(null);
       setHtmlConsoleLogs([]);
       setLiveStdout("");
@@ -831,6 +844,52 @@ export function EditorWorkspace({
       setDismissedMissingLib(false);
       setDismissedMissingDataFile(false);
       setAiFixSummary(null);
+
+      if (languageId === "html") {
+        setExecutionPhase(null);
+        setIsRunning(false);
+        setBugReport(null);
+        setResult({
+          status: "success",
+          stdout: "HTML5 document rendered cleanly in live preview.",
+          stderr: "",
+          compile_output: "",
+          exit_code: 0,
+          duration_ms: 1,
+          html_preview: targetCode,
+        });
+        setOutputTab("all");
+        return;
+      }
+
+      const needsInteractivePty =
+        !stdinPayload && extractInteractiveInputPrompts(languageId, targetCode).length > 0;
+
+      if (!needsInteractivePty) {
+        try {
+          const execResult = await executeCode({
+            language: languageId,
+            code: targetCode,
+            stdin: stdinPayload,
+            theme,
+            timeout_seconds: requestedTimeout,
+            auto_install: autoInstallLibs,
+            data_files: activeDataFiles,
+          });
+          await finalizeExecutionResult(
+            execResult,
+            targetCode,
+            stdinPayload,
+            requestedTimeout,
+            activeDataFiles
+          );
+        } catch (err) {
+          setErrorBanner(err instanceof Error ? err.message : "Failed to run code.");
+          setIsRunning(false);
+          setExecutionPhase(null);
+        }
+        return;
+      }
 
       try {
         const handle = openExecutionStream(

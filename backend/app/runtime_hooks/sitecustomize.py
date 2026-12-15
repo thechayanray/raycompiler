@@ -611,45 +611,6 @@ def _attach_visual_hooks() -> None:
             base_fig.show = _ray_plotly_show
 
 
-if _IMAGE_DIR_RAW:
-    _orig_import = builtins.__import__
-
-    def _ray_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "turtle" and level == 0:
-            if "turtle" not in sys.modules or not getattr(sys.modules["turtle"], "_is_ray_turtle", False):
-                headless_mod = _install_headless_turtle_module()
-                headless_mod._is_ray_turtle = True  # type: ignore[attr-defined]
-                sys.modules["turtle"] = headless_mod
-            return sys.modules["turtle"]
-        mod = _orig_import(name, globals, locals, fromlist, level)
-        if (
-            "matplotlib.pyplot" in sys.modules
-            or "PIL.Image" in sys.modules
-            or "cv2" in sys.modules
-            or "plotly.basedatatypes" in sys.modules
-        ):
-            _attach_visual_hooks()
-        if name == "nltk" or name.startswith("nltk."):
-            nltk_mod = sys.modules.get("nltk")
-            data_mod = getattr(nltk_mod, "data", None)
-            if data_mod is not None and hasattr(data_mod, "path"):
-                for raw_dir in os.environ.get("RAY_NLTK_DATA_DIRS", "").split(os.pathsep):
-                    clean_dir = raw_dir.strip()
-                    if clean_dir and clean_dir not in data_mod.path:
-                        data_mod.path.insert(0, clean_dir)
-        return mod
-
-    builtins.__import__ = _ray_import
-    atexit.register(_save_open_matplotlib_figures)
-    atexit.register(_flush_turtle_screens)
-
-try:
-    if sys.getrecursionlimit() < 4000:
-        sys.setrecursionlimit(4000)
-except Exception:
-    pass
-
-
 _RAY_DATA_DIR_RAW = os.environ.get("RAY_DATA_DIR", "").strip()
 if _RAY_DATA_DIR_RAW:
     _ORIG_OPEN = builtins.open
@@ -686,8 +647,6 @@ if _RAY_DATA_DIR_RAW:
     os.path.exists = _ray_exists
     os.path.isfile = _ray_isfile
 
-    _prev_import = builtins.__import__
-
     def _wrap_first_path_arg(mod, attr_name: str) -> None:
         orig_fn = getattr(mod, attr_name, None)
         if not callable(orig_fn) or getattr(orig_fn, "_ray_path_wrapped", False):
@@ -699,36 +658,79 @@ if _RAY_DATA_DIR_RAW:
         _wrapped._ray_path_wrapped = True  # type: ignore[attr-defined]
         setattr(mod, attr_name, _wrapped)
 
-    def _ray_data_import(name, globals=None, locals=None, fromlist=(), level=0):
-        mod = _prev_import(name, globals, locals, fromlist, level)
-        if name == "pandas" or name.startswith("pandas."):
+
+if _IMAGE_DIR_RAW or _RAY_DATA_DIR_RAW:
+    _ORIG_BUILTIN_IMPORT = builtins.__import__
+    _WATCHED_IMPORT_ROOTS = frozenset(
+        {"turtle", "matplotlib", "PIL", "cv2", "plotly", "nltk", "pandas", "imageio"}
+    )
+    _NLTK_CONFIGURED = False
+
+    def _apply_data_path_hooks(top: str) -> None:
+        if not _RAY_DATA_DIR_RAW:
+            return
+        if top == "pandas":
             pd_mod = sys.modules.get("pandas")
             if pd_mod is not None and not getattr(pd_mod, "_ray_data_hooked", False):
                 pd_mod._ray_data_hooked = True  # type: ignore[attr-defined]
                 for fn_name in ("read_csv", "read_excel", "read_json", "read_table", "read_parquet"):
                     _wrap_first_path_arg(pd_mod, fn_name)
-        if name == "cv2" or "cv2" in sys.modules:
+        elif top == "cv2":
             cv2_mod = sys.modules.get("cv2")
             if cv2_mod is not None:
                 _wrap_first_path_arg(cv2_mod, "imread")
-        if name.startswith("PIL") or "PIL.Image" in sys.modules:
+        elif top == "PIL":
             pil_img = sys.modules.get("PIL.Image")
             if pil_img is not None:
                 _wrap_first_path_arg(pil_img, "open")
-        if name.startswith("matplotlib") or "matplotlib.image" in sys.modules:
+        elif top == "matplotlib":
             mpl_img = sys.modules.get("matplotlib.image")
             if mpl_img is not None:
                 _wrap_first_path_arg(mpl_img, "imread")
             mpl_plt = sys.modules.get("matplotlib.pyplot")
             if mpl_plt is not None:
                 _wrap_first_path_arg(mpl_plt, "imread")
-        if name.startswith("imageio") or "imageio" in sys.modules:
-            iio = sys.modules.get("imageio")
-            if iio is not None:
-                _wrap_first_path_arg(iio, "imread")
-            iio_v3 = sys.modules.get("imageio.v3")
-            if iio_v3 is not None:
-                _wrap_first_path_arg(iio_v3, "imread")
+        elif top == "imageio":
+            for mod_key in ("imageio", "imageio.v3"):
+                iio = sys.modules.get(mod_key)
+                if iio is not None:
+                    _wrap_first_path_arg(iio, "imread")
+
+    def _ray_unified_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if _IMAGE_DIR_RAW and name == "turtle" and level == 0:
+            if "turtle" not in sys.modules or not getattr(sys.modules["turtle"], "_is_ray_turtle", False):
+                headless_mod = _install_headless_turtle_module()
+                headless_mod._is_ray_turtle = True  # type: ignore[attr-defined]
+                sys.modules["turtle"] = headless_mod
+            return sys.modules["turtle"]
+        mod = _ORIG_BUILTIN_IMPORT(name, globals, locals, fromlist, level)
+        top = name.partition(".")[0]
+        if top not in _WATCHED_IMPORT_ROOTS:
+            return mod
+        if _IMAGE_DIR_RAW:
+            if top in {"matplotlib", "PIL", "cv2", "plotly"}:
+                _attach_visual_hooks()
+            elif top == "nltk":
+                global _NLTK_CONFIGURED
+                if not _NLTK_CONFIGURED:
+                    nltk_mod = sys.modules.get("nltk")
+                    data_mod = getattr(nltk_mod, "data", None)
+                    if data_mod is not None and hasattr(data_mod, "path"):
+                        _NLTK_CONFIGURED = True
+                        for raw_dir in os.environ.get("RAY_NLTK_DATA_DIRS", "").split(os.pathsep):
+                            clean_dir = raw_dir.strip()
+                            if clean_dir and clean_dir not in data_mod.path:
+                                data_mod.path.insert(0, clean_dir)
+        _apply_data_path_hooks(top)
         return mod
 
-    builtins.__import__ = _ray_data_import
+    builtins.__import__ = _ray_unified_import
+    if _IMAGE_DIR_RAW:
+        atexit.register(_save_open_matplotlib_figures)
+        atexit.register(_flush_turtle_screens)
+
+try:
+    if sys.getrecursionlimit() < 4000:
+        sys.setrecursionlimit(4000)
+except Exception:
+    pass

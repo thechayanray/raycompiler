@@ -55,7 +55,7 @@ LANGUAGES: dict[str, LanguageSpec] = {
         filename="main.cpp",
         extension=".cpp",
         version_hint="C++20 (g++)",
-        compile_cmd=["g++", "-std=c++20", "-O0", "-pthread", "{file}", "-o", "{out}"],
+        compile_cmd=["g++", "-std=c++20", "-O0", "-pipe", "-pthread", "{file}", "-o", "{out}"],
         run_cmd=["{out}"],
         required_bins=["g++"],
         starter_code=(
@@ -79,7 +79,7 @@ LANGUAGES: dict[str, LanguageSpec] = {
         filename="main.c",
         extension=".c",
         version_hint="C11 (gcc)",
-        compile_cmd=["gcc", "-std=c11", "-O2", "{file}", "-o", "{out}"],
+        compile_cmd=["gcc", "-std=c11", "-O1", "-pipe", "{file}", "-o", "{out}"],
         run_cmd=["{out}"],
         required_bins=["gcc"],
         starter_code=(

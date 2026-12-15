@@ -47,6 +47,15 @@ RUNTIME_HOOKS_DIR = Path(__file__).resolve().parent / "runtime_hooks"
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_OUTPUT_IMAGES = 8
 
+try:
+    import certifi as _certifi_mod
+
+    _CERTIFI_CA_PATH: Optional[str] = _certifi_mod.where() or None
+except Exception:
+    _CERTIFI_CA_PATH = None
+
+_MPL_DIR_CREATED = False
+
 
 @dataclass
 class ExecutionResult:
@@ -215,6 +224,7 @@ def _resolve_commands(
                 "-J-Xmx192m",
                 "-J-XX:ActiveProcessorCount=1",
                 "-J-XX:TieredStopAtLevel=1",
+                "-J-Xshare:auto",
                 "-cp",
                 java_cp,
                 "-d",
@@ -234,6 +244,7 @@ def _resolve_commands(
             "-Xmx192m",
             "-XX:ActiveProcessorCount=1",
             "-XX:TieredStopAtLevel=1",
+            "-Xshare:auto",
             "-cp",
             os.pathsep.join(java_cp_entries),
             replacements["{classname}"],
@@ -271,9 +282,13 @@ def _build_exec_env(
         if RUNTIME_HOOKS_DIR.exists():
             py_paths.append(str(RUNTIME_HOOKS_DIR))
         env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["MPLBACKEND"] = "Agg"
         env["RAY_THEME"] = "light" if theme == "light" else "dark"
-        MPL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        global _MPL_DIR_CREATED
+        if not _MPL_DIR_CREATED:
+            MPL_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            _MPL_DIR_CREATED = True
         env["MPLCONFIGDIR"] = str(MPL_CONFIG_DIR)
         nltk_dirs = [str(p) for p in (NLTK_DATA_DIR, SYSTEM_NLTK_DIR) if p.exists()]
         existing_nltk = env.get("NLTK_DATA", "").strip()
@@ -283,15 +298,9 @@ def _build_exec_env(
             env["RAY_NLTK_DATA_DIRS"] = os.pathsep.join(nltk_dirs)
             if "NLTK_DATA" not in env:
                 env["NLTK_DATA"] = nltk_dirs[0]
-        try:
-            import certifi
-
-            ca_path = certifi.where()
-            if ca_path:
-                env["SSL_CERT_FILE"] = ca_path
-                env["REQUESTS_CA_BUNDLE"] = ca_path
-        except Exception:
-            pass
+        if _CERTIFI_CA_PATH:
+            env["SSL_CERT_FILE"] = _CERTIFI_CA_PATH
+            env["REQUESTS_CA_BUNDLE"] = _CERTIFI_CA_PATH
         if images_dir is not None:
             env["RAY_IMAGE_DIR"] = str(images_dir)
 
@@ -1035,13 +1044,17 @@ async def execute_interactive_ws(
                         events.append({"type": "chunk", "stream": "stdout", "text": chunk})
             return events
 
+        loop = asyncio.get_running_loop()
+        pty_wakeup = asyncio.Event()
+        with suppress(Exception):
+            loop.add_reader(master_fd, pty_wakeup.set)
+
         try:
             while True:
                 for ev in _drain_pty():
                     await websocket.send_json(ev)
 
                 if proc.poll() is not None:
-                    await asyncio.sleep(0.03)
                     for ev in _drain_pty():
                         await websocket.send_json(ev)
                     break
@@ -1056,8 +1069,12 @@ async def execute_interactive_ws(
                     _kill_process_group(proc)
                     break
 
-                await asyncio.sleep(0.025)
+                pty_wakeup.clear()
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(pty_wakeup.wait(), timeout=0.05)
         finally:
+            with suppress(Exception):
+                loop.remove_reader(master_fd)
             recv_task.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await recv_task
